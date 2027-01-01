@@ -46,6 +46,21 @@ subscribe_topics:
     safety_state: "/safety_state"                           # Robot's safety state
     interaction_zones: "/interaction_zones"                 # State of the interaction zones.
     action_state: "/action_state"
+    # Optional direct order tracking / cancel inputs:
+    # last_node_id: "/last_node_id"
+    # last_node_sequence_id: "/last_node_sequence_id"
+    # order_cancel_request: "/order_cancel_request"
+# Optional initial operating mode (default: MANUAL).
+# default_operating_mode: "AUTOMATIC"
+order_tracking:
+    auto_update_nodes_edges: true                           # Auto-advance nodeStates/edgeStates if /vda5050_order_state is absent
+    auto_request_new_base: true                             # Auto-set newBaseRequest when approaching end of base with horizon
+    new_base_request_threshold: 1                           # Released node count threshold to trigger newBaseRequest
+    default_allowed_deviation_xy: 0.5                       # Fallback allowedDeviationXY [m] when omitted/0 in order
+    default_allowed_deviation_theta: 3.14159265359          # Fallback allowedDeviationTheta [rad] when omitted/0 in order
+    check_map_id: true                                      # Require matching mapId when both AGV and node specify mapId
+    require_position_initialized: false                     # Require agvPosition.positionInitialized for deviation checks
+internal_error_ttl_sec: 10.0                                # Seconds before internal errors expire automatically
 publish_periods:
     state_msg: 0.8                                          # Period on which to send state message if no new triggers
     visualization_msg: 0.3                                  # Period on which to send visualization message

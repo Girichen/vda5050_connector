@@ -71,7 +71,7 @@ void OrderMsg::create_edges(int node_num, int node_released_num) {
     subedge.edgeId = rand_edgeId_str;
     // subedge.edgeId = "8b4894b6-a03b-49cb-8cd4-a904bcf1f471";
 
-    subedge.sequenceId = this->_last_released_node + 2 * i + 1;
+    subedge.sequenceId = this->_msg.nodes[i].sequenceId + 1;
     subedge.edgeDescription =
         "Edge connecting 9b5d075a-8757-4002-929d-e245c624881b to "
         "6f61c844-e3d7-4018-85bf-c9d867fdd3d4";

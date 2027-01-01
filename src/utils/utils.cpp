@@ -16,9 +16,14 @@ std::string GetISOCurrentTimestamp() {
   boost::posix_time::ptime posixTime = ros::Time::now().toBoost();
   std::string isoTimeStr = boost::posix_time::to_iso_extended_string(posixTime);
 
-  // Get first 23 characters to have a timestamp with 3 millisecond digits.
-  // Append Z to match the ISO 8601 format.
-  return isoTimeStr.substr(0, 23).append("Z");
+  // Keep up to 3 millisecond digits when fractional seconds are present,
+  // and handle whole-second strings (19 chars) safely.
+  if (isoTimeStr.size() > 23) {
+    isoTimeStr = isoTimeStr.substr(0, 23);
+  }
+  // Append Z to match the ISO 8601 UTC format.
+  isoTimeStr.append("Z");
+  return isoTimeStr;
 }
 
 vda5050_msgs::Error CreateVDAError(const std::string& error_type, const std::string& error_desc,
@@ -48,6 +53,23 @@ vda5050_msgs::Error CreateFatalError(const std::string& error_type, const std::s
 vda5050_msgs::Error CreateWarningError(const std::string& error_type, const std::string& error_desc,
     const std::vector<std::pair<std::string, std::string>>& error_refs) {
   return CreateVDAError(error_type, error_desc, vda5050_msgs::Error::WARNING, error_refs);
+}
+
+bool IsValidBlockingType(const std::string& blocking_type) {
+  return blocking_type == "NONE" || blocking_type == "SOFT" || blocking_type == "HARD";
+}
+
+bool IsValidActionStatus(const std::string& status) {
+  return status == "WAITING" || status == "INITIALIZING" || status == "RUNNING" ||
+         status == "PAUSED" || status == "FINISHED" || status == "FAILED";
+}
+
+bool IsTerminalActionStatus(const std::string& status) {
+  return status == "FINISHED" || status == "FAILED";
+}
+
+bool IsValidEStop(const std::string& e_stop) {
+  return e_stop == "NONE" || e_stop == "AUTOACK" || e_stop == "MANUAL" || e_stop == "REMOTE";
 }
 
 }  // namespace connector_utils

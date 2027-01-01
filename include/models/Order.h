@@ -47,6 +47,16 @@ class Order {
    */
   void Validate();
 
+  /**
+   * @brief Clears all order fields (orderId, orderUpdateId, zoneSetId, nodes, edges).
+   */
+  void Clear();
+
+  /**
+   * @brief Returns true if no order is currently stored.
+   */
+  inline bool IsEmpty() const { return order.orderId.empty() && order.nodes.empty(); }
+
   // ----- Getters and Setters -----
 
   /**

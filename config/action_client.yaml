@@ -1,9 +1,15 @@
 publish_topics:
-    actionToAgv: /action_to_agv
-    agvActionCancel: /agvActionCancel
-    prActions: /prActions
-    prDriving: /prDriving
+    actionToAgv: "/action_to_agv"
+    agvActionCancel: "/agvActionCancel"
+    prActions: "/prActions"
+    prDriving: "/prDriving"
+    actionStates: "/action_state"
+    orderCancel: "/order_cancel_request"
+    allActionsCancelled: "/allActionsCancelled"
 subscribe_topics:
-    instantAction: /instantAction
-    agvActionState: /agvActionState
-    driving: /driving
+    order: "/order"
+    instantAction: "/instant_action"
+    agvActionState: "/agvActionState"
+    driving: "/driving"
+    orderTrigger: "/orderTrigger"
+    orderCancelResponse: "/orderCancelResponse"

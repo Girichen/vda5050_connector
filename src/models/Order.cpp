@@ -1,22 +1,92 @@
 #include "models/Order.h"
 
+#include <algorithm>
+#include <cstdint>
+#include <stdexcept>
+#include <unordered_set>
+#include "utils/utils.h"
+
+namespace {
+
+void ValidateActionList(const std::vector<vda5050_msgs::Action>& actions,
+    std::unordered_set<std::string>* seen_action_ids) {
+  for (size_t i = 0; i < actions.size(); ++i) {
+    const vda5050_msgs::Action& action = actions[i];
+    if (action.actionId.empty()) {
+      throw std::runtime_error("Action ID must not be empty");
+    }
+    if (action.actionType.empty()) {
+      throw std::runtime_error("Action type must not be empty");
+    }
+    if (!connector_utils::IsValidBlockingType(action.blockingType)) {
+      throw std::runtime_error("Invalid action blockingType: " + action.blockingType);
+    }
+    if (!seen_action_ids->insert(action.actionId).second) {
+      throw std::runtime_error("Duplicate action ID in order: " + action.actionId);
+    }
+  }
+}
+
+void AppendUniqueActions(std::vector<vda5050_msgs::Action>* target,
+    const std::vector<vda5050_msgs::Action>& incoming) {
+  for (size_t i = 0; i < incoming.size(); ++i) {
+    const vda5050_msgs::Action& action = incoming[i];
+    bool exists = false;
+    for (size_t j = 0; j < target->size(); ++j) {
+      if ((*target)[j].actionId == action.actionId) {
+        exists = true;
+        break;
+      }
+    }
+    if (!exists) {
+      target->push_back(action);
+    }
+  }
+}
+
+}  // namespace
+
 Order::Order() { this->order = vda5050_msgs::Order(); }
-Order::Order(const vda5050_msgs::Order::ConstPtr& order) { this->order = *order; }
+Order::Order(const vda5050_msgs::Order::ConstPtr& order) {
+  if (!order) {
+    this->order = vda5050_msgs::Order();
+  } else {
+    this->order = *order;
+  }
+}
+
+void Order::Clear() { this->order = vda5050_msgs::Order(); }
 
 void Order::Validate() {
-  // TODO: Add validation based on AGV's capabilities (e.g. track planning etc.). Using FactSheet
-  // messages
+  if (this->order.orderId.empty()) {
+    throw std::runtime_error("Order ID must not be empty");
+  }
+
+  if (this->order.nodes.empty()) {
+    throw std::runtime_error("Order must contain at least one node");
+  }
 
   if (this->order.edges.size() != this->order.nodes.size() - 1) {
     throw std::runtime_error("Number of edges not equal to number of nodes - 1!");
   }
 
-  // Loop over the edges, and validate that the order has a good sequence.
-  for (size_t i = 0; i < this->order.edges.size(); i++) {
-    auto edge = this->order.edges[i];
+  if (!this->order.nodes.front().released) {
+    throw std::runtime_error("First node in order must be released");
+  }
 
-    auto prev_node = this->order.nodes[i];
-    auto next_node = this->order.nodes[i + 1];
+  std::unordered_set<std::string> seen_action_ids;
+  for (size_t i = 0; i < this->order.nodes.size(); ++i) {
+    ValidateActionList(this->order.nodes[i].actions, &seen_action_ids);
+  }
+  for (size_t i = 0; i < this->order.edges.size(); ++i) {
+    ValidateActionList(this->order.edges[i].actions, &seen_action_ids);
+  }
+
+  // Loop over the edges, and validate that the order has a valid sequence and release ordering.
+  for (size_t i = 0; i < this->order.edges.size(); ++i) {
+    const vda5050_msgs::Edge& edge = this->order.edges[i];
+    const vda5050_msgs::Node& prev_node = this->order.nodes[i];
+    const vda5050_msgs::Node& next_node = this->order.nodes[i + 1];
 
     if (edge.startNodeId != prev_node.nodeId) {
       throw std::runtime_error("Edge start node id does not match the previous node");
@@ -26,8 +96,10 @@ void Order::Validate() {
       throw std::runtime_error("Edge end node id does not match the next node");
     }
 
-    if (edge.sequenceId != prev_node.sequenceId + 1 ||
-        edge.sequenceId != next_node.sequenceId - 1) {
+    const uint64_t prev_seq = static_cast<uint64_t>(prev_node.sequenceId);
+    const uint64_t edge_seq = static_cast<uint64_t>(edge.sequenceId);
+    const uint64_t next_seq = static_cast<uint64_t>(next_node.sequenceId);
+    if (edge_seq != prev_seq + 1 || next_seq != edge_seq + 1) {
       throw std::runtime_error(
           "The sequence numbers of the edge and its connected nodes do not match");
     }
@@ -52,20 +124,35 @@ void Order::AcceptNewOrder(const Order& new_order) {
 
 void Order::UpdateOrder(const Order& order_update) {
   // Clear horizon.
-  order.edges.erase(remove_if(order.edges.begin(), order.edges.end(),
-      [](vda5050_msgs::Edge edge) { return !edge.released; }), order.edges.end());
-  order.nodes.erase(remove_if(order.nodes.begin(), order.nodes.end(),
-      [](vda5050_msgs::Node node) { return !node.released; }), order.nodes.end());
+  order.edges.erase(std::remove_if(order.edges.begin(), order.edges.end(),
+                        [](const vda5050_msgs::Edge& edge) { return !edge.released; }),
+      order.edges.end());
+  order.nodes.erase(std::remove_if(order.nodes.begin(), order.nodes.end(),
+                        [](const vda5050_msgs::Node& node) { return !node.released; }),
+      order.nodes.end());
 
-  auto updated_nodes = order_update.GetNodes();
+  std::vector<vda5050_msgs::Node> updated_nodes = order_update.GetNodes();
 
-  // Remove the first node in the update because it is similar to the last released node in the
-  // order.
-  updated_nodes.erase(updated_nodes.begin());
+  // Remove the stitching node (first node in the update) after merging any new actions on it.
+  if (!updated_nodes.empty()) {
+    if (!order.nodes.empty() && order.nodes.back().nodeId == updated_nodes.front().nodeId &&
+        order.nodes.back().sequenceId == updated_nodes.front().sequenceId) {
+      AppendUniqueActions(&order.nodes.back().actions, updated_nodes.front().actions);
+    }
+    updated_nodes.erase(updated_nodes.begin());
+  }
 
   // Append new nodes and edges to the order.
-  for (auto const& newNode : order_update.GetNodes()) order.nodes.push_back(newNode);
-  for (auto const& newEdge : order_update.GetEdges()) order.edges.push_back(newEdge);
+  for (size_t i = 0; i < updated_nodes.size(); ++i) {
+    order.nodes.push_back(updated_nodes[i]);
+  }
+  const std::vector<vda5050_msgs::Edge>& updated_edges = order_update.GetEdges();
+  for (size_t i = 0; i < updated_edges.size(); ++i) {
+    order.edges.push_back(updated_edges[i]);
+  }
 
   order.orderUpdateId = order_update.GetOrderUpdateId();
+  if (!order_update.GetZoneSetId().empty()) {
+    order.zoneSetId = order_update.GetZoneSetId();
+  }
 }

@@ -9,10 +9,12 @@
 
 #ifndef ACTION_CLIENT_H
 #define ACTION_CLIENT_H
+
 #include <ros/ros.h>
 #include <deque>
 #include <iostream>
 #include <list>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -21,86 +23,46 @@
 #include "vda5050_msgs/Action.h"
 #include "vda5050_msgs/ActionState.h"
 #include "vda5050_msgs/InstantAction.h"
+#include "vda5050_msgs/Order.h"
 #include "vda5050node.h"
-
-using namespace std;
 
 /**
  * Stores information about a single action.
  */
 struct ActionElement {
-  string orderId; /**< Unique ID to identify the related order. */
-
-  string actionId; /**< Unique ID to identify the action. */
-
-  string actionType; /**< Identifies the function of the action. */
-
-  string actionDescription; /**< Additional information on the action. */
-
-  vector<vda5050_msgs::ActionParameter> actionParameters; /**< Array of action parameters. */
-
-  string state; /**< State of the action. */
-
-  string blockingType; /**< Blocking type of the action, Enum {NONE, SOFT, HARD}. */
-
-  bool sentToAgv; /**< True if the action was sent to the AGV after being triggered. */
+  std::string orderId;           /**< Unique ID to identify the related order. */
+  std::string actionId;          /**< Unique ID to identify the action. */
+  std::string actionType;        /**< Identifies the function of the action. */
+  std::string actionDescription; /**< Additional information on the action. */
+  std::vector<vda5050_msgs::ActionParameter> actionParameters; /**< Action parameters. */
+  std::string state;             /**< State of the action. */
+  std::string blockingType;      /**< Blocking type of the action, Enum {NONE, SOFT, HARD}. */
+  bool sentToAgv{false};         /**< True if the action was sent to the AGV. */
+  bool pausedByInstantAction{false}; /**< True if paused due to an instant action. */
 
   bool operator==(const ActionElement& s) const { return actionId == s.actionId; }
   bool operator!=(const ActionElement& s) const { return !operator==(s); }
 
-  /**
-   * Construct a new action element object.
-   *
-   * @param incomingAction   New incoming action.
-   * @param incomingOrderId  ID of the related order.
-   * @param state            State of the new action.
-   */
-  ActionElement(const vda5050_msgs::Action* incomingAction, string incomingOrderId, string state);
+  ActionElement(const vda5050_msgs::Action* incomingAction, const std::string& incomingOrderId,
+      const std::string& state);
 
-  /**
-   * Checks if this Action's ID equals the given one.
-   *
-   * @param actionId2comp  ID to compare.
-   *
-   * @return               true if IDs are equal.
-   * @return               false if IDs are not equal.
-   */
-  bool compareActionId(string actionId2comp);
+  bool compareActionId(const std::string& actionId2comp) const;
 
-  /**
-   * Get the Action ID object.
-   *
-   * @return  This Action's ID.
-   */
-  string getActionId() const;
+  std::string getActionId() const;
 
-  /**
-   * Get the Action type object
-   *
-   * @return string Action type
-   */
-  string getActionType() const;
+  std::string getActionType() const;
 
-  /**
-   * Returns an action message composed of an ActionElement.
-   *
-   * @return New action message.
-   */
-  vda5050_msgs::Action packAction();
+  vda5050_msgs::Action packAction() const;
 };
 
 /**
  * Struct to connect actions to cancel with their respective order ID.
  */
 struct orderToCancel {
-  string orderIdToCancel; /**< Order (order ID) which should be deleted. */
-
-  string iActionId; /**< ID of the instant action that contains the cancel action. */
-
-  vector<weak_ptr<ActionElement>> actionsToCancel; /**< List of active actions to cancel. */
-
-  bool allActionsCancelledSent; /**< Flag to ensure that the "all actions cancelled" message is sent
-                                   only once. */
+  std::string orderIdToCancel; /**< Order ID to cancel (empty means cancel all active orders). */
+  std::string iActionId;       /**< ID of the instant action that triggered the cancellation. */
+  std::vector<std::weak_ptr<ActionElement>> actionsToCancel; /**< Active actions being cancelled. */
+  bool allActionsCancelledSent{false}; /**< Ensures allActionsCancelled is sent only once. */
 };
 
 /**
@@ -109,173 +71,90 @@ struct orderToCancel {
 class ActionClient : public VDA5050Node {
  private:
   std::map<std::string, std::shared_ptr<ros::Publisher>>
-      messagePublisher; /**< All publishers the node uses. Map from topic keys to ROS Publisher
-                           objects. */
+      messagePublisher; /**< Publishers keyed by short topic key. */
 
-  vector<shared_ptr<ActionElement>>
-      activeActionsList; /**< List of actions to track all active actions. */
+  std::vector<ros::Subscriber>
+      subscribers; /**< Keeps all ROS subscribers alive for the lifetime of the node. */
 
-  vector<orderToCancel>
-      orderCancellations; /**< List of all orders to cancel and their respective order ID. */
+  std::vector<std::shared_ptr<ActionElement>>
+      activeActionsList; /**< Tracks all active actions. */
 
-  /**
-   * Declare all ROS subscriber and publisher topics for internal
-   * communication
-   */
+  std::vector<orderToCancel>
+      orderCancellations; /**< Tracks orders currently being cancelled. */
 
-  ros::Subscriber orderActionSub; /**<  Ordinary order actions from order_daemon to action_daemon.*/
+  ros::Subscriber orderActionSub;
+  ros::Subscriber orderTriggerSub;
+  ros::Subscriber orderCancelSub;
 
-  ros::Subscriber orderTriggerSub; /**< Order daemon triggers actions. */
+  ros::Publisher actionStatesPub;
+  ros::Publisher orderCancelPub;
+  ros::Publisher allActionsCancelledPub;
 
-  ros::Subscriber orderCancelSub; /**< Order daemon sends response to order cancel request. */
+  bool isDriving{false};
+  bool pausedByInstantAction{false};
+  bool pausedByAgv{false};
 
-  ros::Publisher actionStatesPub; /**< States of actions from action_daemon to state_daemon. */
+  template <typename MsgT>
+  bool PublishIfReady(const std::string& key, const MsgT& msg) const {
+    std::map<std::string, std::shared_ptr<ros::Publisher>>::const_iterator it =
+        messagePublisher.find(key);
+    if (it == messagePublisher.end() || !it->second) {
+      return false;
+    }
+    it->second->publish(msg);
+    return true;
+  }
 
-  ros::Publisher orderCancelPub; /**< Cancelled actions from action_daemon to order_daemon. */
+  void PublishActionState(const std::string& action_id, const std::string& action_type,
+      const std::string& status, const std::string& result_desc);
 
-  ros::Publisher allActionsCancelledPub; /**< All actions of one order to cancel cancelled from
-                                            action_daemon to order_daemon. */
+  bool DispatchFrontAction(std::deque<vda5050_msgs::Action>* queue);
 
-  bool isDriving; /**< True, if the vehicle is driving. */
+  bool HasRunningOrInitializingAction() const;
+
+  bool HasHardBlockingRunningAction() const;
+
+  bool RemoveActiveActionById(const std::string& action_id);
 
  protected:
-  deque<vda5050_msgs::Action> orderActionQueue; /**< Queue for keeping track of order actions. */
-
-  deque<vda5050_msgs::Action>
-      instantActionQueue; /**< Queue for keeping track of instant actions. */
-
-  vector<string> ordersSucCancelled; /**< List of all orders cancelled by order daemon. */
+  std::deque<vda5050_msgs::Action> orderActionQueue;
+  std::deque<vda5050_msgs::Action> instantActionQueue;
+  std::vector<std::string> ordersSucCancelled;
 
  public:
-  /**
-   * @brief Construct a new Action Client object
-   *
-   */
   ActionClient();
 
-  /**
-   * Links all external publishing topics.
-   *
-   * @param nh  ROS node handle for action daemon.
-   */
   void LinkPublishTopics(ros::NodeHandle* nh);
 
-  /**
-   * Links all external subscribing topics
-   *
-   * @param nh  ROS node handle for action daemon.
-   */
   void LinkSubscriptionTopics(ros::NodeHandle* nh);
 
-  /**
-   * Callback for order trigger topic from order daemon. This callback is
-   * called when a new message arrives at the /orderTrigger topic. A trigger
-   * contains the ID of an action and triggers adding the corresponding action
-   * to the order action queue.
-   *
-   * @param msg  Message including the action ID to trigger.
-   */
+  void OrderActionCallback(const vda5050_msgs::Order::ConstPtr& msg);
+
   void OrderTriggerCallback(const std_msgs::String& msg);
 
-  /**
-   * Callback to process response to order cancel request from order daemon.
-   * This callback is called when a new message arrives at the
-   * /orderCancelResponse topic. When a order cancel request was sent to the
-   * order daemon, it sends the corresponding order id to cancel via the
-   * /orderCancelResponse topic back to the action daemon to confirm the
-   * cancellation.
-   *
-   * @param msg  Message including the ID of the cancelled order.
-   */
   void OrderCancelCallback(const std_msgs::String& msg);
 
-  /**
-   * Callback for instant Actions topic from the fleet controller. This
-   * callback is called when a new message arrives at the /instantActions
-   * topic. Actions are queued into a FIFO queue. The first element of that
-   * queue is sent to the AGV for execution.
-   *
-   * @param msg  Message including the incoming instant action.
-   */
   void InstantActionsCallback(const vda5050_msgs::InstantAction::ConstPtr& msg);
 
-  /**
-   * Callback for agvActionState topic from AGV. This callback runs when a new
-   * message arrives at the /agvActionState topic. The message contains the
-   * state of a single action. The state is used to fill the actionStates sent
-   * to the state daemon and to track the current state for action blocking
-   * evaluation.
-   *
-   * @param msg  Message including the state of an action.
-   */
   void AgvActionStateCallback(const vda5050_msgs::ActionState::ConstPtr& msg);
 
-  /**
-   * Callback for driving topic from AGV. This callback runs when a new
-   * message arrives at the /driving topic. The message contains the driving
-   * state of the AGV.
-   * - “true”: indicates that the AGV is driving and/or rotating. Other
-   *   movements of the AGV (e.g. lift movements) are not included here.
-   * - “false”: indicates that the AGV is neither driving nor rotating.
-   *
-   * @param msg  Message including the driving state of the AGV.
-   */
   void DrivingCallback(const std_msgs::Bool::ConstPtr& msg);
 
-  /**
-   * Adds a new action to the activeActionsList list.
-   *
-   * @param incomingAction  Incoming action
-   * @param orderId         ID of the related order.
-   * @param state           State of the incoming action.
-   */
-  void AddActionToList(const vda5050_msgs::Action* incomingAction, string orderId, string state);
+  void AddActionToList(
+      const vda5050_msgs::Action* incomingAction, const std::string& orderId,
+      const std::string& state);
 
-  /**
-   * Checks if the AGV is driving and stops driving if so.
-   *
-   * @return  true if vehicle is not driving.
-   * @return  false if vehicle is driving.
-   */
   bool CheckDriving();
 
-  /**
-   * Get all running actions.
-   *
-   * @return  List of running actions.
-   */
-  vector<shared_ptr<ActionElement>> GetRunningActions();
+  std::vector<std::shared_ptr<ActionElement>> GetRunningActions() const;
 
-  /**
-   * Get all running or paused actions.
-   *
-   * @return  List of running or paused actions.
-   */
-  vector<shared_ptr<ActionElement>> GetRunningPausedActions();
+  std::vector<std::shared_ptr<ActionElement>> GetRunningPausedActions() const;
 
-  /**
-   * Get all actions from activeActionsList which should be cancelled.
-   *
-   * @param orderIdToCancel  ID of the order to cancel.
-   * @return                 List of pointers to actions to cancel.
-   */
-  vector<shared_ptr<ActionElement>> GetActionsToCancel(string orderIdToCancel);
+  std::vector<std::shared_ptr<ActionElement>> GetActionsToCancel(
+      const std::string& orderIdToCancel) const;
 
-  /**
-   * Finds and returns the action with the requested ID. Finds the action in
-   * the activeActionsList list which has the requested ID. The corresponding
-   * action is returned.
-   *
-   * @param actionId  ID of the action to find within the active Actions.
-   * @return          Shared pointer to found action element.
-   */
-  shared_ptr<ActionElement> FindAction(string actionId);
+  std::shared_ptr<ActionElement> FindAction(const std::string& actionId) const;
 
-  /**
-   * Processes actions based on their type. This method represents the main event loop. Based on the
-   * order and instan action queues, the method processes incoming actions and pauses driving state
-   * and pauses/resumes other actions.
-   */
   void UpdateActions();
 };
 

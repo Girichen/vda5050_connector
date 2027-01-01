@@ -109,8 +109,7 @@ file(GLOB MODELS ${PROJECT_SOURCE_DIR}/src/models/*.cpp)
 ## DEPENDS: system dependencies of this project that dependent projects also need
 catkin_package(
   INCLUDE_DIRS include
-  LIBRARIES vda5050_connector utils
-  CATKIN_DEPENDS roscpp rospy std_msgs
+  CATKIN_DEPENDS roscpp rospy std_msgs vda5050_msgs
   # DEPENDS system_lib
 )
 
@@ -181,6 +180,16 @@ target_link_libraries(order_msg_mockup ${catkin_LIBRARIES})
  catkin_add_gtest(${PROJECT_NAME}_node_test test/vda5050node.cpp src/vda5050_connector/vda5050node.cpp src/utils/utils.cpp)
  if(TARGET ${PROJECT_NAME}_node_test)
    target_link_libraries(${PROJECT_NAME}_node_test ${catkin_LIBRARIES})
+ endif()
+
+ catkin_add_gtest(${PROJECT_NAME}_utils_test test/utils.cpp src/utils/utils.cpp)
+ if(TARGET ${PROJECT_NAME}_utils_test)
+   target_link_libraries(${PROJECT_NAME}_utils_test ${catkin_LIBRARIES})
+ endif()
+
+ catkin_add_gtest(${PROJECT_NAME}_models_test test/models_test.cpp src/models/Order.cpp src/models/State.cpp src/utils/utils.cpp)
+ if(TARGET ${PROJECT_NAME}_models_test)
+   target_link_libraries(${PROJECT_NAME}_models_test ${catkin_LIBRARIES})
  endif()
 
 ## Add folders to be run by python nosetests

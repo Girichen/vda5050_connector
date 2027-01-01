@@ -28,7 +28,6 @@
 #include "vda5050_msgs/Connection.h"
 #include "vda5050_msgs/Edge.h"
 #include "vda5050_msgs/EdgeState.h"
-#include "vda5050_msgs/EdgeStates.h"
 #include "vda5050_msgs/Errors.h"
 #include "vda5050_msgs/Information.h"
 #include "vda5050_msgs/InstantAction.h"
@@ -36,7 +35,6 @@
 #include "vda5050_msgs/Loads.h"
 #include "vda5050_msgs/Node.h"
 #include "vda5050_msgs/NodeState.h"
-#include "vda5050_msgs/NodeStates.h"
 #include "vda5050_msgs/Order.h"
 #include "vda5050_msgs/State.h"
 #include "vda5050_msgs/Visualization.h"
@@ -44,7 +42,6 @@
 
 /**
  * Struct used to store information about when an error has occurred.
- *
  */
 struct ErrorStamped {
   vda5050_msgs::Error error;
@@ -52,31 +49,19 @@ struct ErrorStamped {
 };
 
 /**
- * Node for processing of VDA 5050 action messages. The order node consists
- * of a) a main loop which processes orders according to their states and
- * changes in the system state and b) several callbacks which receive and
- * process system changes.
+ * Node for processing VDA 5050 orders, instant actions, state, visualization,
+ * and connection messages compatible with opentcs-commadapter-vda5050 (v2.0).
  */
-
 class VDA5050Connector : public VDA5050Node {
  private:
   Order order; /**< Current order being executed. */
 
   State state; /**< State of the vehicle. */
 
-  /**
-   * Declare all ROS subscriber and publisher topics for internal
-   * communication.
-   */
-
-  ros::Publisher orderPublisher; /**< Order message publisher. */
-
-  ros::Publisher iaPublisher; /**< InstantAction message publisher. */
-
-  ros::Publisher
-      statePublisher; /**< Publisher object for state messages to the fleet controller. */
-  ros::Publisher
-      visPublisher; /**< Publisher object for visualization messages to the fleet controller. */
+  ros::Publisher orderPublisher;      /**< Order message publisher. */
+  ros::Publisher iaPublisher;         /**< InstantAction message publisher. */
+  ros::Publisher statePublisher;      /**< Publisher for state messages to the fleet controller. */
+  ros::Publisher visPublisher;        /**< Publisher for visualization messages to the fleet controller. */
   ros::Publisher connectionPublisher; /**< Publisher for connection messages. */
 
   ros::Timer stateTimer; /**< Timer used to publish state messages regularly. */
@@ -88,75 +73,83 @@ class VDA5050Connector : public VDA5050Node {
   int connHeaderId{0};  /**< Header Id used for connection state messages. */
 
   std::vector<std::shared_ptr<ros::Subscriber>>
-      subscribers; /**< List of subsribers used by the StateAggregator to build the robot state. */
+      subscribers; /**< List of subscribers used by the connector to build the robot state. */
 
   bool newPublishTrigger{
       false}; /**< Trigger used to publish state messages on significant updates. */
 
-  std::vector<ErrorStamped> internal_errors_stamped;
+  std::vector<ErrorStamped> internal_errors_stamped; /**< Internal errors with expiration timestamps. */
+
+  // Order tracking & protocol configuration.
+  bool auto_update_nodes_edges_{true};
+  bool auto_request_new_base_{true};
+  int new_base_request_threshold_{1};
+  double default_allowed_deviation_xy_{0.5};
+  double default_allowed_deviation_theta_{M_PI};
+  bool check_map_id_{true};
+  bool require_position_initialized_{false};
+  double internal_error_ttl_sec_{10.0};
+
+  // Runtime tracking flags.
+  bool external_order_state_received_for_order_{false};
+  bool external_new_base_request_received_{false};
+  bool external_distance_received_{false};
+  bool has_last_pose_{false};
+  double last_pose_x_{0.0};
+  double last_pose_y_{0.0};
+
+  // In-flight instant action tracking.
+  std::string active_cancel_action_id_;
+  std::string pending_pause_action_id_;
+  std::string pending_resume_action_id_;
+
+  /**
+   * Removes order-rejection errors (validationError, noRouteError, orderError, orderUpdateError)
+   * from both internal error tracking and the published state.
+   */
+  void ClearOrderRejectionErrors();
+
+  /**
+   * Cancels the currently active order locally by clearing order/nodeStates/edgeStates and
+   * failing all pending non-terminal order actions.
+   */
+  void CancelCurrentOrder(const std::string& exclude_action_id, const std::string& reason);
 
  public:
   /**
-   * Constructor for Ordernode objects. Links all internal and external ROS
-   * topics.
+   * Constructor for VDA5050Connector objects. Links all ROS topics and timers.
    */
   VDA5050Connector();
 
   /**
    * Links all external publishing topics.
-   *
-   * @param nh  ROS node handle for order manager.
    */
   void LinkPublishTopics(ros::NodeHandle* nh);
 
   /**
-   * Links all external subscribing topics
-   *
-   * @param nh  ROS node handle for order manager.
+   * Links all external subscribing topics.
    */
   void LinkSubscriptionTopics(ros::NodeHandle* nh);
 
   /**
-   * Creates a new order element if no order exists.
-   *
-   * @param msg  Newly arrived order.
-   */
-  void SendOrder(const vda5050_msgs::Order::ConstPtr& msg);
-
-  /**
-   * Appends the new order instead of the horizon.
-   *
-   * @param msg  Newly arrived order.
-   */
-  void appendNewOrder(const vda5050_msgs::Order::ConstPtr& msg);
-
-  /**
-   * Sets the current order.
-   *
-   * @param msg  Newly arrived order.
+   * Accepts a new order by updating state and order models and resetting tracking flags.
    */
   void AcceptNewOrder(const Order& new_order);
 
   /**
-   * Updates the existing order (i.e. Release the horizon).
-   *
-   * @param msg  Newly arrived order.
+   * Updates the existing order (state first, then order model).
    */
   void UpdateExistingOrder(const Order& order_update);
 
   /**
-   * Main loop of the node. Consists of the following steps:
-   * - get order actions
-   * - get instantAction topics
-   * - calculate queue
-   * - send queue to agv
-   * - send order cancellations to order_node
-   * - send action status to state_node
+   * Monitors order execution progress, completes pending cancelOrder when stopped,
+   * auto-advances nodeStates/edgeStates when external order_state is not provided,
+   * and updates newBaseRequest automatically.
    */
   void MonitorOrder();
 
   /**
-   * Removes all expired internal errors from the state message.
+   * Adds or refreshes an internal error and triggers an immediate state publish.
    */
   void AddInternalError(const vda5050_msgs::Error& error);
 
@@ -166,205 +159,71 @@ class VDA5050Connector : public VDA5050Node {
   void ClearExpiredInternalErrors();
 
   /**
-   * Sets the header timestamp and publishes the state message. Updates the headerId after
-   * publishing
+   * Sets the header timestamp and publishes the state message.
    */
   void PublishState();
 
   /**
-   * Sets the header timestamp and publishes the visualization message. Updates the headerId after
-   * publishing.
+   * Sets the header timestamp and publishes the visualization message.
    */
   void PublishVisualization();
 
   /**
-   * Sets the header timestamp and publishes the connection state message. Updates the headerId
-   * after publishing.
-   *
-   * @param connected State of the connection.
+   * Sets the header timestamp and publishes the connection state message.
    */
   void PublishConnection(const bool connected);
 
   /**
-   * Checks all the logic within the state daemon. For example, it checks
-   * if 30 seconds have passed without update.
+   * Publishes a state message immediately if newPublishTrigger is set.
    */
   void PublishStateOnTrigger();
 
-  // -------- All order callbacks --------
+  // -------- Order & InstantAction callbacks --------
 
-  /**
-   * Callback for incoming orders. Decides if the incoming order should be
-   * appended or rejected according to the flowchart in VDA 5050.
-   *
-   * @param msg  Incoming order message.
-   */
   void OrderCallback(const vda5050_msgs::Order::ConstPtr& msg);
 
-  /**
-   * Callback for state messages relating to orders. Adds received information to the state message.
-   *
-   * @param msg  Incoming state message.
-   */
   void OrderStateCallback(const vda5050_msgs::State::ConstPtr& msg);
 
-  /**
-   * Callback for incoming cancel requests. When an instantAction message with
-   * a cancel request arrives at the action node, the request is transferred
-   * to the order node by this topic.
-   *
-   * @param msg  Message containing the order cancel request.
-   */
   void OrderCancelRequestCallback(const std_msgs::String::ConstPtr& msg);
-
-  // -------- All InstantAction callbacks --------
 
   void InstantActionCallback(const vda5050_msgs::InstantAction::ConstPtr& msg);
 
-  // -------- All state callbacks --------
+  // -------- State callbacks --------
 
-  /**
-   * Callback function for incoming ZoneSetIDs.
-   *
-   * @param msg  Incoming message.
-   */
   void ZoneSetIdCallback(const std_msgs::String::ConstPtr& msg);
 
-  /**
-   * Callback function for incoming LastNodeIDs.
-   *
-   * @param msg  Incoming message.
-   */
   void LastNodeIdCallback(const std_msgs::String::ConstPtr& msg);
 
-  /**
-   * Callback function for incoming LastNodeSequenceIDs.
-   *
-   * @param msg  Incoming message.
-   */
   void LastNodeSequenceIdCallback(const std_msgs::UInt32::ConstPtr& msg);
 
-  /**
-   * Callback function for incoming NodeStates.
-   *
-   * @param msg  Incoming message.
-   */
-  void NodeStatesCallback(const vda5050_msgs::NodeStates::ConstPtr& msg);
-
-  /**
-   * Callback function for incoming EdgeStates.
-   *
-   * @param msg  Incoming message.
-   */
-  void EdgeStatesCallback(const vda5050_msgs::EdgeStates::ConstPtr& msg);
-
-  /**
-   * @brief Callback function for position initialized
-   *
-   * @param msg
-   */
   void AGVPositionInitializedCallback(const std_msgs::Bool::ConstPtr& msg);
 
-  /**
-   * @brief Callback function for the map id.
-   *
-   * @param msg
-   */
   void AGVPositionMapIdCallback(const std_msgs::String::ConstPtr& msg);
 
-  /**
-   * Callback function for incoming AGV positions.
-   *
-   * @param msg  Incoming message.
-   */
   void AGVPositionCallback(const geometry_msgs::Pose& msg);
 
-  /**
-   * Callback function for incoming localization score messages.
-   *
-   * @param msg  Incoming message.
-   */
   void LocScoreCallback(const std_msgs::Float64::ConstPtr& msg);
 
-  /**
-   * Callback function for incoming ROS velocity messages.
-   *
-   * @param msg  Incoming message.
-   */
   void AGVVelocityCallback(const geometry_msgs::Twist& msg);
 
-  /**
-   * Callback function for incoming Load messages.
-   *
-   * @param msg  Incoming message.
-   */
   void LoadsCallback(const vda5050_msgs::Loads::ConstPtr& msg);
 
-  /**
-   * Callback function for notifying this daemon when the vehicle pauses or
-   * resumes.
-   *
-   * @param msg  Incoming message.
-   */
   void PausedCallback(const std_msgs::Bool::ConstPtr& msg);
 
-  /**
-   * Callback function for notifying this daemon when a new base was
-   * requested.
-   *
-   * @param msg  Incoming message.
-   */
   void NewBaseRequestCallback(const std_msgs::Bool::ConstPtr& msg);
 
-  /**
-   * Callback function that receives the updated distance since the last node.
-   *
-   * @param msg  Incoming message.
-   */
   void DistanceSinceLastNodeCallback(const std_msgs::Float64::ConstPtr& msg);
 
-  /**
-   * Callback function that receives new battery state messages.
-   *
-   * @param msg  Incoming message.
-   */
   void BatteryStateCallback(const sensor_msgs::BatteryState::ConstPtr& msg);
 
-  /**
-   * Callback function that is called when the operating mode of the vehicle
-   * changes.
-   *
-   * @param msg  Incoming message.
-   */
   void OperatingModeCallback(const std_msgs::String::ConstPtr& msg);
 
-  /**
-   * Callback function that receives error messages.
-   *
-   * @param msg  Incoming message.
-   */
   void ErrorsCallback(const vda5050_msgs::Errors::ConstPtr& msg);
 
-  /**
-   * Callback function that receives general information messages.
-   *
-   * @param msg  Incoming message.
-   */
   void InformationCallback(const vda5050_msgs::Information::ConstPtr& msg);
 
-  /**
-   * Callback function that is called when the safety state of the vehicle
-   * changes.
-   *
-   * @param msg  Incoming message.
-   */
   void SafetyStateCallback(const vda5050_msgs::SafetyState::ConstPtr& msg);
 
-  /**
-   * Callback function for the state of the interaction zones.
-   *
-   * @param msg  Incoming message.
-   */
   void InteractionZoneCallback(const vda5050_msgs::InteractionZoneStates::ConstPtr& msg);
 
   void ActionStateCallback(const vda5050_msgs::ActionState::ConstPtr& msg);

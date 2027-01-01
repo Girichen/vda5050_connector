@@ -226,11 +226,13 @@ int main(int argc, char** argv) {
   ros::init(argc, argv, "state_msg_mockup");
   ros::NodeHandle nh;
   ros::Rate loop_rate(1);
-  ros::Publisher pos_publisher = nh.advertise<geometry_msgs::Pose>("/pose", 100);
-  ros::Publisher speed_publisher = nh.advertise<geometry_msgs::Twist>("/velocity", 100);
-  ros::Publisher battery_publisher = nh.advertise<sensor_msgs::BatteryState>("/battery_state", 100);
+  ros::Publisher pos_publisher = nh.advertise<geometry_msgs::Pose>("/vda5050_pose", 100);
+  ros::Publisher speed_publisher = nh.advertise<geometry_msgs::Twist>("/vda5050_velocity", 100);
+  ros::Publisher battery_publisher =
+      nh.advertise<sensor_msgs::BatteryState>("/vda5050_battery_state", 100);
   ros::Publisher map_id_publisher = nh.advertise<std_msgs::String>("/map_id", 100);
-  ros::Publisher pos_init_publisher = nh.advertise<std_msgs::Bool>("/position_initialized", 100);
+  ros::Publisher pos_init_publisher =
+      nh.advertise<std_msgs::Bool>("/vda5050_position_initialized", 100);
   ros::Publisher loc_score_publisher = nh.advertise<std_msgs::Float64>("/localization_score", 100);
   ros::Publisher op_mode_publisher = nh.advertise<std_msgs::String>("/operating_mode", 100);
   ros::Publisher interaction_zone_publisher =

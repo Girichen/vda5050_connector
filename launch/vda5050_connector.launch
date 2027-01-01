@@ -1,8 +1,8 @@
 <launch>
   <env name="ROSCONSOLE_FORMAT" value="[${severity}] [${time}] [${node}]: ${message}" />
-  <arg name="bridge_params" />
+  <arg name="bridge_params" default="$(find vda5050_connector)/config/mqtt_bridge.yaml" />
   <node name="mqtt_bridge" pkg="mqtt_bridge" type="mqtt_bridge_node.py" output="screen" respawn="true">
-    <rosparam command="load" file="$(find vda5050_connector)/config/mqtt_bridge.yaml" />
+    <rosparam command="load" file="$(arg bridge_params)" />
   </node>
   <node name="vda5050_connector" pkg="vda5050_connector" type="vda5050_connector" clear_params="true"
     output="screen">

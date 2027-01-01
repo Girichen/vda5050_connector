@@ -47,4 +47,24 @@ vda5050_msgs::Error CreateWarningError(const std::string& error_type, const std:
 
 vda5050_msgs::Error CreateFatalError(const std::string& error_type, const std::string& error_desc,
     const std::vector<std::pair<std::string, std::string>>& error_refs = {});
+
+/**
+ * Check if a VDA 5050 blockingType string is valid (NONE, SOFT, HARD).
+ */
+bool IsValidBlockingType(const std::string& blocking_type);
+
+/**
+ * Check if a VDA 5050 actionStatus string is valid.
+ */
+bool IsValidActionStatus(const std::string& status);
+
+/**
+ * Check if a VDA 5050 actionStatus is terminal (FINISHED or FAILED).
+ */
+bool IsTerminalActionStatus(const std::string& status);
+
+/**
+ * Check if a VDA 5050 safetyState.eStop string is valid.
+ */
+bool IsValidEStop(const std::string& e_stop);
 }  // namespace connector_utils

@@ -2,11 +2,19 @@
 #define STATE_H
 
 #include <boost/optional.hpp>
+#include <cmath>
+#include <cstdint>
+#include <string>
+#include <vector>
 #include "models/Order.h"
 #include "vda5050_msgs/InteractionZoneStates.h"
 #include "vda5050_msgs/Node.h"
 #include "vda5050_msgs/State.h"
 #include "vda5050_msgs/Visualization.h"
+
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
 
 /**
  * @brief Wrapper class to add functionalities to the VDA 5050 State messages.
@@ -15,14 +23,14 @@
 class State {
  public:
   /**
-   * @brief Default constructer for the State.
+   * @brief Default constructor for the State.
    *
    */
   State();
 
   /**
    * @brief Accepts an order by clearing all state arrays, setting the nodeStates, edgeStates and
-   * actionStates.
+   * actionStates (for both nodes and edges).
    *
    * The orderId and orderUpdateId are also updated.
    *
@@ -36,31 +44,66 @@ class State {
    * @return true
    * @return false
    */
-  bool HasActiveOrder(const Order& current_order);
+  bool HasActiveOrder(const Order& current_order) const;
 
   /**
    * @brief Checks if the order update correctly continues on the previous order by comparing the
-   * last node in the base against the received update.
+   * last node in the base (or lastNodeId if base is empty) against the received update.
    *
    * @param order_update
    */
-  void ValidateUpdateBase(const Order& order_update);
+  void ValidateUpdateBase(const Order& order_update) const;
 
   /**
    * @brief Adds the new nodes, edges and actions from an order update to the state message.
    *
-   * Clears horizon.
+   * Clears horizon before appending the update.
    *
+   * @param current_order
    * @param order_update
    */
   void UpdateOrder(const Order& current_order, const Order& order_update);
+
+  /**
+   * @brief Clears remaining nodeStates and edgeStates and resets newBaseRequest and distance.
+   */
+  void ClearOrderNodesAndEdges();
+
+  /**
+   * @brief Marks all non-terminal actionStates (except exclude_action_id) as FAILED.
+   */
+  void FailPendingOrderActions(
+      const std::string& exclude_action_id, const std::string& reason);
+
+  /**
+   * @brief Checks if an actionState with the given actionId already exists.
+   */
+  bool HasActionState(const std::string& action_id) const;
+
+  /**
+   * @brief Adds a new ActionState if absent, or updates status/description if already present.
+   */
+  bool AddOrUpdateActionState(const vda5050_msgs::Action& action, const std::string& status,
+      const std::string& result_description = "");
+
+  /**
+   * @brief Checks if all provided actions are either absent or in a terminal state (FINISHED/FAILED).
+   */
+  bool AreActionsTerminal(const std::vector<vda5050_msgs::Action>& actions) const;
+
+  /**
+   * @brief Updates an existing ActionState matched by actionId (and actionType when both are non-empty).
+   */
+  bool SetActionState(const std::string& actionId, const std::string& actionType,
+      const std::string& actionStatus, const std::string& resultDescription = "",
+      const std::string& actionDescription = "");
 
   /**
    * @brief Searches in the current state for the last released node in the order.
    *
    * @return Optional value that contains the last node in the base if it was found.
    */
-  boost::optional<vda5050_msgs::NodeState> GetLastNodeInBase();
+  boost::optional<vda5050_msgs::NodeState> GetLastNodeInBase() const;
 
   /**
    * @brief Appends the provided error to the list of errors in the state message. If an error type
@@ -71,179 +114,133 @@ class State {
   void AppendError(const vda5050_msgs::Error& error);
 
   /**
-   * @brief Removes errors from the errors list based on their error type.
+   * @brief Removes all errors from the errors list matching the given error type.
    *
-   * @param error
+   * @param error_type
    */
   void ClearErrorWithType(const std::string& error_type);
 
   /**
    * @brief Removes all errors from the state message.
-   *
-   * @param error
    */
-  inline void ClearAllErrors() { state.errors.clear(); };
+  inline void ClearAllErrors() { state.errors.clear(); }
 
   /**
    * @brief Create a Visualization message from the current state message.
    *
    * @return vda5050_msgs::Visualization
    */
-  vda5050_msgs::Visualization CreateVisualizationMsg();
+  vda5050_msgs::Visualization CreateVisualizationMsg() const;
 
   /**
    * @brief Tests if the robot's position is within the deviation range of the provided node.
-   *
-   * @return true
-   * @return false
    */
-  bool InDeviationRange(vda5050_msgs::Node);
+  bool InDeviationRange(const vda5050_msgs::Node& node, double default_dev_xy = 0.5,
+      double default_dev_theta = M_PI, bool check_map_id = true,
+      bool require_pos_init = false) const;
+
+  /**
+   * @brief Tests if the robot's position is within the deviation range of the provided node position.
+   */
+  bool InDeviationRange(const vda5050_msgs::NodePosition& node_pos, double default_dev_xy = 0.5,
+      double default_dev_theta = M_PI, bool check_map_id = true,
+      bool require_pos_init = false) const;
+
+  /**
+   * @brief Removes the front nodeState if non-empty.
+   */
+  void PopFrontNodeState();
+
+  /**
+   * @brief Removes released edgeStates whose sequenceId is strictly less than seq_id.
+   *
+   * @return true if any edgeState was removed.
+   */
+  bool EraseReleasedEdgesBefore(uint32_t seq_id);
+
+  /**
+   * @brief Removes a specific edgeState by edgeId and sequenceId.
+   *
+   * @return true if removed.
+   */
+  bool EraseEdgeState(const std::string& edge_id, uint32_t seq_id);
 
   // ----- Getters and Setters -----
 
   /**
-   * @brief Get the State object
-   *
-   * @return vda5050_msgs::State
+   * @brief Get the State object.
    */
-  inline vda5050_msgs::State GetState() { return state; }
+  inline vda5050_msgs::State GetState() const { return state; }
 
   // Header information.
 
-  /**
-   * @brief Set the Header Id in the message header.
-   *
-   * @param header_id
-   */
   inline void SetHeaderId(const int header_id) { state.headerId = header_id; }
 
-  /**
-   * @brief Set the Timestamp in the message header.
-   *
-   * @param timestamp
-   */
   inline void SetTimestamp(const std::string& timestamp) { state.timestamp = timestamp; }
 
-  /**
-   * @brief Set the Manufacturer field in the message header.
-   *
-   * @param manufacturer
-   */
   inline void SetManufacturer(const std::string& manufacturer) {
     state.manufacturer = manufacturer;
   }
 
-  /**
-   * @brief Get the Manufacturer from the state message.
-   *
-   * @return std::string
-   */
-  inline std::string GetManufacturer() { return state.manufacturer; }
+  inline std::string GetManufacturer() const { return state.manufacturer; }
 
-  /**
-   * @brief Set the Version in the message header.
-   *
-   * @param version
-   */
   inline void SetVersion(const std::string& version) { state.version = version; }
 
-  /**
-   * @brief Get the version from the state message.
-   *
-   * @return std::string
-   */
-  inline std::string GetVersion() { return state.version; }
+  inline std::string GetVersion() const { return state.version; }
 
-  /**
-   * @brief Set the Serial Number in the message header.
-   *
-   * @param sn
-   */
   inline void SetSerialNumber(const std::string& sn) { state.serialNumber = sn; }
 
-  /**
-   * @brief Get the Serial Number from the state message.
-   *
-   * @return std::string
-   */
-  inline std::string GetSerialNumber() { return state.serialNumber; }
+  inline std::string GetSerialNumber() const { return state.serialNumber; }
 
-  /**
-   * @brief Set the id of the zone set being used when navigating.
-   *
-   * @param zone_set_id
-   */
   inline void SetZoneSetId(const std::string& zone_set_id) { state.zoneSetId = zone_set_id; }
 
   // Order related information.
 
-  /**
-   * @brief Get the id of the running order. On startup, this will always return an empty string.
-   *
-   * @return std::string
-   */
-  inline const std::string& GetOrderId() { return state.orderId; };
+  inline const std::string& GetOrderId() const { return state.orderId; }
 
-  /**
-   * @brief Return the order update id. 0 is the default value.
-   *
-   * @return uint32_t
-   */
-  inline const uint32_t GetOrderUpdateId() { return state.orderUpdateId; };
+  inline uint32_t GetOrderUpdateId() const { return state.orderUpdateId; }
+
+  inline const std::string& GetLastNodeId() const { return state.lastNodeId; }
+
+  inline void SetLastNodeId(const std::string& last_node_id) { state.lastNodeId = last_node_id; }
+
+  inline uint32_t GetLastNodeSequenceId() const { return state.lastNodeSequenceId; }
+
+  inline void SetLastNodeSequenceId(const uint32_t seq_id) { state.lastNodeSequenceId = seq_id; }
+
+  inline const std::vector<vda5050_msgs::NodeState>& GetNodeStates() const {
+    return state.nodeStates;
+  }
+
+  inline const std::vector<vda5050_msgs::EdgeState>& GetEdgeStates() const {
+    return state.edgeStates;
+  }
+
+  inline const std::vector<vda5050_msgs::ActionState>& GetActionStates() const {
+    return state.actionStates;
+  }
 
   // Battery information.
 
   /**
-   * @brief Set the battery charge (Percentage)
-   *
-   * @param battery_charge
-   * @return true if the value is between 0.0 and 100.0
+   * @brief Set the battery charge (percentage in [0.0, 100.0]).
    */
   inline bool SetBatteryCharge(const double battery_charge) {
-    if (0.0 <= battery_charge <= 100.0) {
+    if (battery_charge >= 0.0 && battery_charge <= 100.0) {
       state.batteryState.batteryCharge = battery_charge;
       return true;
-    };
-    return false;
-  }
-
-  inline bool SetActionState(const std::string& actionId,const std::string& actionType,const std::string& actionStatus){
-    for (auto& actionState : state.actionStates) {
-      std::cout << actionState.actionId <<actionState.actionType<<std::endl;
-        if (actionState.actionId == actionId && actionState.actionType == actionType) {
-            actionState.actionStatus = actionStatus;
-            return true; 
-        }
     }
-
-    // 遍历完了都没找到匹配的
     return false;
   }
-  /**
-   * @brief Set the battery voltage.
-   *
-   * @param battery_voltage
-   */
+
   inline void SetBatteryVoltage(const double battery_voltage) {
     state.batteryState.batteryVoltage = battery_voltage;
   }
 
-  /**
-   * @brief Set the charging field in the state message.
-   *
-   * @param charging
-   */
   inline void SetBatteryCharging(const bool charging) { state.batteryState.charging = charging; }
 
   // Other State message fields.
 
-  /**
-   * @brief Set the Operating Mode object
-   *
-   * @param operating_mode
-   * @return true
-   * @return false
-   */
   inline bool SetOperatingMode(const std::string& operating_mode) {
     if (operating_mode != vda5050_msgs::State::AUTOMATIC &&
         operating_mode != vda5050_msgs::State::SEMIAUTOMATIC &&
@@ -256,46 +253,22 @@ class State {
     return true;
   }
 
-  /**
-   * @brief Set the errors array.
-   *
-   * @param errors
-   */
-  inline void SetErrors(const std::vector<vda5050_msgs::Error> errors) { state.errors = errors; }
+  inline const std::string& GetOperatingMode() const { return state.operatingMode; }
 
-  /**
-   * @brief Set the information array.
-   *
-   * @param information
-   */
-  inline void SetInformation(const std::vector<vda5050_msgs::Info> information) {
+  inline void SetErrors(const std::vector<vda5050_msgs::Error>& errors) { state.errors = errors; }
+
+  inline void SetInformation(const std::vector<vda5050_msgs::Info>& information) {
     state.information = information;
   }
 
-  /**
-   * @brief Get the driving field.
-   *
-   * @return true
-   * @return false
-   */
-  inline bool GetDriving() { return state.driving; }
+  inline bool GetDriving() const { return state.driving; }
 
-  /**
-   * @brief Set the driving field.
-   *
-   * @param driving
-   */
   inline void SetDriving(const bool driving) { state.driving = driving; }
 
   // AGV Position field.
 
-  /**
-   * @brief Set the position of the vehicle on the map.
-   *
-   * @param x
-   * @param y
-   * @param theta
-   */
+  inline const vda5050_msgs::AGVPosition& GetAGVPosition() const { return state.agvPosition; }
+
   inline void SetAGVPosition(const double x, const double y, const double theta) {
     state.agvPosition.x = x;
     state.agvPosition.y = y;
@@ -303,117 +276,73 @@ class State {
   }
 
   /**
-   * @brief Set the localization score.
-   *
-   * @param score
-   * @return true if the score is updated
-   * @return false if the provided score is outisde the range of [0.0, 1.0]
+   * @brief Set the localization score (in [0.0, 1.0]).
    */
   inline bool SetLocalizationScore(const double score) {
-    if (0.0 <= score <= 1.0) {
+    if (score >= 0.0 && score <= 1.0) {
       state.agvPosition.localizationScore = score;
       return true;
     }
     return false;
   }
 
-  /**
-   * @brief Set the position initialized of the vehicle.
-   *
-   * @param initialized
-   */
   inline void SetPositionInitialized(const bool initialized) {
     state.agvPosition.positionInitialized = initialized;
   }
 
-  /**
-   * @brief Set the id of the map being used by the vehicle.
-   *
-   * @param map_id
-   */
   inline void SetMapId(const std::string& map_id) { state.agvPosition.mapId = map_id; }
 
-  /**
-   * @brief Set the vehicle's velocity.
-   *
-   * @param vel
-   */
-  inline void SetVelocity(const vda5050_msgs::Velocity vel) { state.velocity = vel; }
+  inline void SetVelocity(const vda5050_msgs::Velocity& vel) { state.velocity = vel; }
 
-  /**
-   * @brief Set the vehicle's loads.
-   *
-   * @param loads
-   */
-  inline void SetLoads(const std::vector<vda5050_msgs::Load> loads) { state.loads = loads; }
+  inline void SetLoads(const std::vector<vda5050_msgs::Load>& loads) { state.loads = loads; }
 
-  /**
-   * @brief Set the value of the paused field.
-   *
-   * @param paused
-   */
+  inline bool GetPaused() const { return state.paused; }
+
   inline void SetPaused(const bool paused) { state.paused = paused; }
 
-  /**
-   * @brief Set the value of a new base request. When the vehicle is executing an order, and wants
-   * to request an update because it is almost done with the actions, the value needs to be set to
-   * true.
-   *
-   * @param new_base_req
-   */
+  inline bool GetNewBaseRequest() const { return state.newBaseRequest; }
+
   inline void SetNewBaseRequest(const bool new_base_req) { state.newBaseRequest = new_base_req; }
 
-  /**
-   * @brief Set the distance traveresed by the robot since the last traveresed node.
-   *
-   * @param distance
-   */
+  inline double GetDistanceSinceLastNode() const { return state.distanceSinceLastNode; }
+
   inline void SetDistanceSinceLastNode(const double distance) {
     state.distanceSinceLastNode = distance;
   }
 
   /**
-   * @brief Set the safety state of the vehicle.
+   * @brief Validate and set the safety state of the vehicle.
    *
-   * @param safety_state
+   * @return true if safety_state.eStop is valid and state was updated.
    */
-  inline void SetSafetyState(const vda5050_msgs::SafetyState& safety_state) {
-    state.safetyState = safety_state;
-  }
+  bool SetSafetyState(const vda5050_msgs::SafetyState& safety_state);
+
+  inline const vda5050_msgs::SafetyState& GetSafetyState() const { return state.safetyState; }
 
   /**
-   * @brief Set the safety state of the vehicle.
+   * @brief Set the interaction zones of the vehicle.
    *
    * If the provided zoneStatus is different than 0, then it's forced to 1 to be understood by MC.
-   *
-   * @param safety_state
    */
   inline void SetInteractionZones(const vda5050_msgs::InteractionZoneStates& interaction_zones) {
-    auto zones = interaction_zones;
+    vda5050_msgs::InteractionZoneStates zones = interaction_zones;
 
-    for (auto& zone : zones.interactionZones) {
-      if (zone.zoneStatus != 0) zone.zoneStatus = 1;
+    for (size_t i = 0; i < zones.interactionZones.size(); ++i) {
+      if (zones.interactionZones[i].zoneStatus != 0) {
+        zones.interactionZones[i].zoneStatus = 1;
+      }
     }
 
     state.interactionZones = zones.interactionZones;
   }
 
   /**
-   * @brief Fill the state from a pre-filled state message containing information about the running
-   * order.
-   *
+   * @brief Fill order-related fields from a pre-filled state message without wiping existing
+   * actionStates when the incoming message omits them.
    */
-  inline void SetOrderState(const vda5050_msgs::State order_state) {
-    state.orderId = order_state.orderId;
-    state.orderUpdateId = order_state.orderUpdateId;
-    state.lastNodeId = order_state.lastNodeId;
-    state.lastNodeSequenceId = order_state.lastNodeSequenceId;
-    state.actionStates = order_state.actionStates;
-    state.nodeStates = order_state.nodeStates;
-    state.edgeStates = order_state.edgeStates;
-  }
+  void SetOrderState(const vda5050_msgs::State& order_state);
 
-  inline double NormalizeAngle(const double angle) {
+  inline double NormalizeAngle(const double angle) const {
     double a = std::fmod(angle + M_PI, 2.0 * M_PI);
     if (a < 0.0) {
       a += (2.0 * M_PI);
@@ -424,31 +353,11 @@ class State {
  private:
   vda5050_msgs::State state; /**< State message */
 
-  /**
-   * @brief Transform a VDA Node to a Node state object.
-   *
-   * @param n
-   * @return vda5050_msgs::NodeState
-   */
-  vda5050_msgs::NodeState NodeToNodeState(const vda5050_msgs::Node& n);
+  vda5050_msgs::NodeState NodeToNodeState(const vda5050_msgs::Node& n) const;
 
-  /**
-   * @brief Transform a VDA Edge to an Edge state object.
-   *
-   * @param e
-   * @return vda5050_msgs::EdgeState
-   */
-  vda5050_msgs::EdgeState EdgeToEdgeState(const vda5050_msgs::Edge& e);
+  vda5050_msgs::EdgeState EdgeToEdgeState(const vda5050_msgs::Edge& e) const;
 
-  /**
-   * @brief Transform a VDA Action to an Action state object.
-   *
-   * @param a
-   * @return vda5050_msgs::ActionState
-   */
-  vda5050_msgs::ActionState ActionToActionState(const vda5050_msgs::Action& a);
-
-  
+  vda5050_msgs::ActionState ActionToActionState(const vda5050_msgs::Action& a) const;
 };
 
 #endif
